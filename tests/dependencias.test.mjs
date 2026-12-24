@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 import { leerDependencias, extraerSeccion, recortarCuerpo } from '../scripts/lib/dependencias.mjs';
 import { detectarCiclos } from '../scripts/lib/ciclos.mjs';
-import { construirModelo, normalizarConfig } from '../scripts/lib/modelo.mjs';
+import { construirModelo, dependenciasFueraDelTablero, normalizarConfig } from '../scripts/lib/modelo.mjs';
 
 const PIE = '---\r\nRol: R7 Alertas y procesos · Sprint: S1 · Estimación: 1 días\r\n';
 
@@ -197,6 +197,28 @@ test('dependencia fuera del tablero que no se pudo consultar: se conserva y se a
 test('un PR fusionado (state MERGED) fuera del tablero cuenta como Closed', () => {
   const m = construir([item(1, '## Depende de\n- #70\n')], { [`${REPO}#70`]: { number: 70, title: 'PR', state: 'MERGED', url: 'u70' } });
   assert.equal(m.tarjetas.find((t) => t.id === 70).estado, 'Closed');
+});
+
+test('dependencia a un PR enlazado a una tarjeta: se usa la tarjeta (caso real #222 → PR #198 → #101)', () => {
+  const pr = (n, repo = REPO) => ({ 'linked pull requests': [`https://github.com/${repo}/pull/${n}`] });
+  const items = [item(101, '', pr(198)), item(102, '', pr(199, 'duena/otro')), item(222, '## Depende de\n- #198 (fusionado)\n- #101\n')];
+  assert.deepEqual(dependenciasFueraDelTablero({ items }), []);
+  const m = construir(items);
+  assert.deepEqual(m.tarjetas.find((t) => t.id === 222).dependeDe, [101]);
+  assert.equal(m.tarjetas.length, 3);
+  assert.deepEqual(m.avisos, []);
+});
+
+test('un PR sin tarjeta, de otro repositorio o del propio issue queda fuera del tablero, marcado como PR', () => {
+  const items = [
+    item(1, '## Depende de\n- #70\n- #80\n- #81\n', { 'linked pull requests': [`https://github.com/${REPO}/pull/80`] }),
+    item(2, '', { 'linked pull requests': ['https://github.com/duena/otro/pull/70'] }),
+  ];
+  assert.deepEqual(dependenciasFueraDelTablero({ items }).map((d) => d.numero), [70, 80, 81]);
+  const externo = (n, tipo) => ({ number: n, title: 'x', state: 'OPEN', url: `https://github.com/${REPO}/${tipo}/${n}` });
+  const m = construir(items, { [`${REPO}#70`]: externo(70, 'pull'), [`${REPO}#80`]: externo(80, 'pull'), [`${REPO}#81`]: externo(81, 'issues') });
+  assert.deepEqual(m.tarjetas.find((t) => t.id === 1).dependeDe, [70, 80, 81]);
+  assert.deepEqual(m.tarjetas.filter((t) => t.fueraDelTablero).map((t) => [t.id, t.esPr]), [[70, true], [80, true], [81, false]]);
 });
 
 test('ciclo entre tarjetas: aviso y marca enCiclo, sin romper el modelo', () => {

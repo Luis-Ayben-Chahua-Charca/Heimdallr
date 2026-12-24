@@ -112,6 +112,7 @@ También se aceptan estas formas:
 | `- #262: el job de CI.` / `- #124 (instalador).` | Solo el número inicial; el comentario no cuenta |
 | `- #216 (PR #235): …` / `- PR #235 (#216) fusionado` | El issue, 216 |
 | `- Los issues de pruebas: #262, #263 y #264` | 262, 263 y 264 |
+| `- #198`, si 198 es un PR | El issue del tablero que tiene enlazado ese PR |
 | `- Ninguna.` / `- Ningún issue.` | Sin dependencias |
 
 ## Estructura
@@ -138,3 +139,4 @@ Incluyen el lector de dependencias, el modelo construido desde la captura real d
 - `enCiclo` (tarjeta): la tarjeta forma parte de un ciclo de dependencias. La página recalcula los ciclos por su cuenta.
 - La columna «Sin sprint» tiene id `sin-sprint` y solo aparece si alguna tarjeta no tiene sprint.
 - Una dependencia a un issue que no existe se descarta y queda en `avisos`.
+- Una dependencia a un PR enlazado a tarjetas del tablero se guarda como dependencia de esas tarjetas. Si el PR no tiene tarjeta, queda como nodo fuera del tablero con `esPr: true` y la página lo muestra como «PR #N».

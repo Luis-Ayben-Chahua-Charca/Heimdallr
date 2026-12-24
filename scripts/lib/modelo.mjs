@@ -80,6 +80,31 @@ function leerTodas(items, estricto) {
 }
 
 /**
+ * Devuelve la función que traduce una dependencia declarada a los números que se dibujan.
+ * GitHub numera issues y PR en la misma serie: si `#N` no es una tarjeta sino un PR enlazado a
+ * tarjetas del tablero, la dependencia es de esas tarjetas. Lo demás se devuelve igual.
+ */
+function crearTraductor(issues) {
+  const enTablero = new Set(issues.map((i) => claveIssue(i.content.repository, i.content.number)));
+  const issuesPorPr = new Map();
+  for (const { content, ...item } of issues) {
+    for (const { numero, url } of prsDe(item)) {
+      const repoPr = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(url)?.[1];
+      if (repoPr !== content.repository) continue;
+      const clave = claveIssue(repoPr, numero);
+      issuesPorPr.set(clave, [...(issuesPorPr.get(clave) || []), content.number]);
+    }
+  }
+  return (repo, propio, n) => {
+    const clave = claveIssue(repo, n);
+    if (enTablero.has(clave)) return [n];
+    // El PR del propio issue no se traduce: dependería de sí mismo.
+    const enlazados = (issuesPorPr.get(clave) || []).filter((i) => i !== propio);
+    return enlazados.length > 0 ? enlazados : [n];
+  };
+}
+
+/**
  * Lista las dependencias que apuntan a issues que no están en el tablero, para que quien
  * llame las resuelva (p. ej. con `gh issue view`).
  * @returns {{ repo: string, numero: number, clave: string }[]}
@@ -87,6 +112,7 @@ function leerTodas(items, estricto) {
 export function dependenciasFueraDelTablero(itemList, opciones = {}) {
   const items = itemList?.items || [];
   const enTablero = new Set(items.filter(esIssue).map((i) => claveIssue(i.content.repository, i.content.number)));
+  const traducir = crearTraductor(items.filter(esIssue));
   const lecturas = leerTodas(items, false);
   const extra = opciones.blockedBy || {};
   const fuera = new Map();
@@ -95,7 +121,7 @@ export function dependenciasFueraDelTablero(itemList, opciones = {}) {
     const repo = item.content.repository;
     const clave = claveIssue(repo, item.content.number);
     const numeros = [...(lecturas.get(clave)?.numeros || []), ...((extra[clave] || []).filter((c) => c.startsWith(repo + '#')).map((c) => Number(c.split('#')[1])))];
-    for (const n of numeros) {
+    for (const n of numeros.flatMap((d) => traducir(repo, item.content.number, d))) {
       const k = claveIssue(repo, n);
       if (!enTablero.has(k) && !fuera.has(k)) fuera.set(k, { repo, numero: n, clave: k });
     }
@@ -209,6 +235,7 @@ export function construirModelo(entrada) {
 
   // 6. Tarjetas del tablero.
   const lecturas = leerTodas(issues, estricto);
+  const traducir = crearTraductor(issues);
   const enTablero = new Set(issues.map((i) => claveIssue(i.content.repository, i.content.number)));
   const iteracionesVistas = [];
   const tarjetas = [];
@@ -233,7 +260,7 @@ export function construirModelo(entrada) {
       if (!deps.includes(n)) deps.push(n);
     }
     const dependeDe = [];
-    for (const n of deps) {
+    for (const n of new Set(deps.flatMap((d) => traducir(repo, numero, d)))) {
       const k = claveIssue(repo, n);
       if (enTablero.has(k)) dependeDe.push(n);
       else if (externos[k]) dependeDe.push(n);
@@ -315,6 +342,7 @@ export function construirModelo(entrada) {
       prs: [],
       dependeDe: [],
       fueraDelTablero: true,
+      esPr: /\/pull\/\d+$/.test(issue.url || ''),
       enCiclo: false,
     });
   }

@@ -228,6 +228,7 @@
         ? [...new Set(bruta.dependeDe.map(Number).filter(Number.isFinite))]
         : [],
       fuera,
+      esPr: fuera && bruta.esPr === true,
       // Calculados más abajo:
       columna: null,
       pred: [],
@@ -258,7 +259,7 @@
   const repoCorto = (repo) => repo.split('/').pop() || repo;
   /** Cómo se nombra una tarjeta en pantalla: «#87» o, con varios repos, «app#87». */
   const nombreNumero = (repo, numero) => (variosRepos && repo ? `${repoCorto(repo)}#${numero}` : `#${numero}`);
-  const numeroDe = (t) => nombreNumero(t.repo, t.id);
+  const numeroDe = (t) => (t.esPr ? 'PR ' : '') + nombreNumero(t.repo, t.id);
 
   for (const t of tarjetas) {
     t.busqueda = normalizar(`#${t.id} ${variosRepos ? t.repo + ' ' + repoCorto(t.repo) + '#' + t.id : ''} ${t.titulo} ${t.asignados.join(' ')}`);
@@ -721,7 +722,13 @@
       }
       if (c.tipo === 'fuera') {
         const cerrados = lista.filter((t) => terminada(t)).length;
-        cab.appendChild(el('div', { class: 'columna-avance', text: `${plural(lista.length, 'issue', 'issues')} · ${cerrados} cerrados` }));
+        const prs = lista.filter((t) => t.esPr).length;
+        const cuenta = [
+          lista.length - prs ? plural(lista.length - prs, 'issue', 'issues') : null,
+          prs ? `${prs} PR` : null,
+          plural(cerrados, 'cerrado', 'cerrados')
+        ];
+        cab.appendChild(el('div', { class: 'columna-avance', text: cuenta.filter(Boolean).join(' · ') }));
       } else {
         const hechas = lista.filter((t) => t.estado === 'Done');
         const conDias = lista.filter((t) => t.estimacionDias !== null);
