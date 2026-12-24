@@ -53,9 +53,53 @@ test('modo estricto: avisa de las líneas con otro formato', () => {
 });
 
 test('fuera del modo estricto avisa solo de líneas que parecen referencias', () => {
-  const r = leerDependencias('## Depende de\n- #12, #13\n- texto\n');
+  const r = leerDependencias('## Depende de\n- #12 y algo más\n- texto\n');
   assert.deepEqual(r.numeros, []);
-  assert.deepEqual(r.lineasNoReconocidas, ['- #12, #13']);
+  assert.deepEqual(r.lineasNoReconocidas, ['- #12 y algo más']);
+});
+
+test('varias dependencias por línea y comentario detrás (textos reales del tablero #3)', () => {
+  const casos = [
+    ['- #114.', [114]],
+    ['- #12, #13', [12, 13]],
+    ['- #309 y #313.', [309, 313]],
+    ['- #117, #118 y #119, porque prueba esos módulos', [117, 118, 119]],
+    ['- #198 (fusionado)', [198]],
+    ['- #124 (instalador).', [124]],
+    ['- #262: el job de CI (DEC-114).', [262]],
+    ['- #216 (PR #235): trae `PanelIdentificado` y registra HAL-058 y HAL-059.', [216]],
+    ['- #217 (PR #240), que toca `LotesViewModelPruebas.cs`. Trabajar este issue después de que se fusione.', [217]],
+    ['- #325 (su PR registra OBS-063 y toca el mismo archivo). El #314 también lo toca: no trabajarlos a la vez.', [325]],
+    ['- PR #261 (#258) fusionado: trae la infraestructura.', [258]],
+    ['- PR #261 (#258) fusionado, para la infraestructura de pruebas contra la base', [258]],
+    ['- PR #281 (#116): trae el registro de OBS-058.', [116]],
+    ['- PR #261', [261]],
+    ['- Los issues nuevos de pruebas contra SQL Server: #262, #263 y #264', [262, 263, 264]],
+  ];
+  for (const [linea, esperado] of casos) {
+    const r = leerDependencias(`## Depende de\r\n\r\n${linea}\r\n`, { estricto: true });
+    assert.deepEqual(r.numeros, esperado, linea);
+    assert.deepEqual(r.lineasNoReconocidas, [], linea);
+  }
+});
+
+test('«Ninguna» declara que no hay dependencias, también en modo estricto', () => {
+  for (const linea of ['- Ninguna.', '- Ninguno', '- Ningún issue.']) {
+    assert.deepEqual(leerDependencias(`## Depende de\n${linea}\n`, { estricto: true }), { tieneSeccion: true, numeros: [], lineasNoReconocidas: [] }, linea);
+  }
+});
+
+test('una mención en prosa no es una dependencia: se avisa', () => {
+  for (const linea of [
+    '- Ninguno para el código. HAL-056 llega a `main` con el #214: si este issue se trabaja antes, su PR registra el hallazgo después de que entre el #214.',
+    '- No depende de: #5',
+    '- Bloquea a: #5',
+    'Casilla para el próximo PR de PAG (regla unificada en la DEC del #85). Origen: revisión del PR #169.',
+  ]) {
+    const r = leerDependencias(`## Depende de\n${linea}\n`);
+    assert.deepEqual(r.numeros, [], linea);
+    assert.deepEqual(r.lineasNoReconocidas, [linea]);
+  }
 });
 
 test('la sección termina en cualquier encabezado y en ***, ___ o ---', () => {
