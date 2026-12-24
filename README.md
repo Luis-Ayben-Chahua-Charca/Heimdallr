@@ -7,7 +7,7 @@ La especificación completa está en [PROPUESTA.md](PROPUESTA.md) y las decision
 | Fase | Resultado | Estado |
 | --- | --- | --- |
 | 1 | Script `node scripts/actualizar.mjs` y página `web/index.html` que se abre con doble clic | Hecha |
-| 2 | Sitio público en GitHub Pages con el tablero de Farmasil | Pendiente |
+| 2 | Sitio público en GitHub Pages con el tablero de Farmasil | Workflow listo; falta activarlo (ver [Sitio público](#sitio-público-fase-2)) |
 | 3 | Inicio de sesión con GitHub, varios repositorios, cada persona ve solo lo suyo | Pendiente |
 
 ## Cómo correrlo (fase 1)
@@ -81,10 +81,55 @@ Abrir `web/index.html` con doble clic. No hace falta servidor: los datos llegan 
 | `--owner <dueño>` | Dueño del tablero (usuario u organización) |
 | `--project <n>` | Número del proyecto |
 | `--config <ruta>` | Otro archivo de configuración |
+| `--todos` | Actualiza el tablero por defecto y los de la carpeta `tableros/` |
+| `--publico` | Se detiene si el tablero o alguno de sus repositorios es privado; lo usa el workflow |
 | `--estricto` | Avisa de toda línea de «Depende de» con formato no reconocido |
 | `--ayuda` | Muestra la ayuda |
 
 El script es **solo lectura**: nunca modifica issues, tarjetas ni proyectos, y no lee ni guarda tokens. Toda llamada a `gh` pasa antes por una lista blanca (`scripts/lib/solo-lectura.mjs`) que rechaza cualquier subcomando, opción o consulta GraphQL que pueda escribir.
+
+## Varios tableros
+
+`heimdallr.config.json` es el tablero por defecto y el único que se publica. Para ver otros **solo en este equipo**, se crea un archivo por tablero en la carpeta `tableros/`, que git ignora porque puede haber proyectos privados. Ejemplo, `tableros/mi-tablero.json`:
+
+```json
+{
+  "id": "mi-tablero",
+  "dueno": "mi-usuario",
+  "proyecto": 7,
+  "campos": { "Status": "estado", "Sprint": "columna", "Area": "categoria", "Horas": "estimacionDias", "Hito": "hito" },
+  "unidadEstimacion": "horas",
+  "tablasDependencias": ["../../mi-repo/docs/sprints/*.md"]
+}
+```
+
+```bash
+node scripts/actualizar.mjs --todos
+```
+
+Con más de un tablero, la cabecera de la página muestra un selector y recuerda el último elegido.
+
+- **`id`** (obligatorio aquí): minúsculas, números y guiones. Los datos se escriben en `web/tableros/<id>.js`, también ignorado por git.
+- **`campos`**: un campo que el modelo no conoce (`hito` en el ejemplo) aparece en el detalle de la tarjeta con el nombre que tiene en el tablero.
+- **`unidadEstimacion`**: `dias` (por defecto) u `horas`.
+- **`tablasDependencias`**: archivos Markdown con el plan del proyecto, relativos al archivo de configuración. Se lee toda tabla que tenga una columna «Issue» y otra «Depende de», y se suma a lo que digan los issues. Se admite `#12`, el número de otra fila de la tabla y «todo lo anterior»; lo que va entre paréntesis es comentario.
+
+## Sitio público (fase 2)
+
+El workflow [publicar.yml](.github/workflows/publicar.yml) genera los datos de `heimdallr.config.json` y publica `web/` en GitHub Pages. Se ejecuta cada día a las 06:00 de Lima, al subir cambios a `main` y con el botón **Run workflow** de la pestaña *Actions*. No hace commits, y si falla sigue en línea el último sitio publicado.
+
+Para activarlo, una sola vez:
+
+1. **Pages:** en *Settings → Pages → Build and deployment*, elegir **GitHub Actions** como *Source*.
+2. **Token:** crear un [token clásico](https://github.com/settings/tokens/new) con el único permiso `read:project` y fecha de vencimiento. El `GITHUB_TOKEN` de Actions no puede leer proyectos, y los tokens de grano fino no admiten proyectos de una cuenta personal.
+3. **Secreto:** en *Settings → Secrets and variables → Actions*, guardarlo como `HEIMDALLR_TOKEN`.
+4. **Primera ejecución:** *Actions → Publicar tablero → Run workflow*.
+
+El sitio queda en https://luis-ayben-chahua-charca.github.io/Heimdallr/.
+
+- **Tableros privados:** no se publican. El workflow usa `--publico`, que se detiene si el tablero o alguno de sus repositorios es privado.
+- **Token vencido:** el workflow falla y GitHub avisa por correo; se crea otro y se reemplaza el secreto.
+- **Repositorio sin actividad:** GitHub desactiva los workflows programados tras 60 días sin actividad en un repositorio público. Se reactivan desde la pestaña *Actions*.
 
 ## Vista desplegada por sprint
 
@@ -120,8 +165,10 @@ También se aceptan estas formas:
 ```text
 heimdallr.config.json   configuración del tablero
 scripts/actualizar.mjs  extracción (llama a gh)
-scripts/lib/            lógica pura reutilizable: dependencias, ciclos, columnas, colores, modelo
-web/                    página estática (index.html, styles.css, script.js) y datos generados
+scripts/lib/            lógica pura reutilizable: dependencias, tablas, ciclos, columnas, colores, modelo
+tableros/               configuración de otros tableros (local, ignorada por git)
+.github/workflows/      publicación en GitHub Pages
+web/                    página estática (index.html, styles.css, cargar.js, script.js) y datos generados
 tests/                  pruebas con node:test y captura del tablero #3
 ```
 
