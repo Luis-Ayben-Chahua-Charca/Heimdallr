@@ -41,6 +41,7 @@ const SUBCOMANDOS = {
   'project item-list': { posicionales: [NUMERO], flags: { '--owner': DUENO, '--limit': NUMERO, '--format': /^json$/ } },
   'project field-list': { posicionales: [NUMERO], flags: { '--owner': DUENO, '--limit': NUMERO, '--format': /^json$/ } },
   'project view': { posicionales: [NUMERO], flags: { '--owner': DUENO, '--format': /^json$/ } },
+  'repo view': { posicionales: [REPO], flags: { '--json': CAMPOS_JSON } },
   'issue view': { posicionales: [NUMERO], flags: { '--repo': REPO, '--json': CAMPOS_JSON } },
 };
 

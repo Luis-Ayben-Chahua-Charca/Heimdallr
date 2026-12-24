@@ -3,6 +3,11 @@
 # En la fase 2 los publica el workflow de Pages, no git.
 web/data.js
 web/data.json
+web/tableros.js
+web/tableros/
+
+# --- Configuración de otros tableros (pueden ser privados) ---
+/tableros/
 
 # --- Secretos y credenciales (fases 2 y 3) ---
 # Ningún token, clave ni cadena de conexión entra al repositorio.

@@ -24,6 +24,7 @@
         </p>
       </div>
       <div class="acciones">
+        <select id="selTablero" class="filtro" aria-label="Cambiar de tablero" hidden></select>
         <button id="btnAvisos" class="boton boton-avisos" type="button" aria-haspopup="dialog" aria-label="Ver avisos de los datos">Avisos</button>
         <button id="btnConexiones" class="boton boton-conexiones" type="button" aria-pressed="false" aria-label="Mostrar conexiones globales">Mostrar conexiones globales</button>
       </div>
@@ -121,8 +122,9 @@
     </div>
   </div>
 
-  <!-- data.js lo genera `node scripts/actualizar.mjs` y define window.HEIMDALLR_DATA -->
-  <script src="data.js"></script>
-  <script src="script.js"></script>
+  <!-- tableros.js y data.js los genera `node scripts/actualizar.mjs`. cargar.js carga los
+       datos del tablero elegido (window.HEIMDALLR_DATA) y después script.js. -->
+  <script src="tableros.js"></script>
+  <script src="cargar.js"></script>
 </body>
 </html>

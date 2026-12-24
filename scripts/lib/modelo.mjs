@@ -39,6 +39,9 @@ export function normalizarConfig(cruda = {}) {
     estadosExtra: cruda.estadosExtra && typeof cruda.estadosExtra === 'object' ? cruda.estadosExtra : {},
     nombresCategorias: cruda.nombresCategorias && typeof cruda.nombresCategorias === 'object' ? cruda.nombresCategorias : {},
     salida: cruda.salida || 'web',
+    id: cruda.id ?? '',
+    unidadEstimacion: cruda.unidadEstimacion ?? 'dias',
+    tablasDependencias: Array.isArray(cruda.tablasDependencias) ? cruda.tablasDependencias : [],
     zonaHoraria: cruda.zonaHoraria || ZONA_POR_DEFECTO,
   };
 }
@@ -55,6 +58,15 @@ export function validarConfig(config) {
     } catch (e) {
       errores.push(`«columnas.patronPorDefecto» no es una expresión regular válida (${config.patronPorDefecto}): ${e.message}`);
     }
+  }
+  if (typeof config.id !== 'string' || !/^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$/.test(config.id)) {
+    errores.push(`«id» solo puede llevar minúsculas, números y guiones: «${config.id}» (ejemplo: mi-tablero).`);
+  }
+  if (!['dias', 'horas'].includes(config.unidadEstimacion)) {
+    errores.push(`«unidadEstimacion» debe ser «dias» u «horas», no «${config.unidadEstimacion}».`);
+  }
+  if (!config.tablasDependencias.every((r) => typeof r === 'string' && r !== '')) {
+    errores.push('«tablasDependencias» debe ser una lista de rutas a archivos Markdown.');
   }
   if (!zonaHorariaValida(config.zonaHoraria)) {
     errores.push(`«zonaHoraria» no es una zona horaria IANA válida: «${config.zonaHoraria}» (ejemplo: America/Lima).`);
@@ -173,7 +185,8 @@ const listaIssues = (nums) => nums.map((n) => `#${n}`).join(', ');
  * @param {object} entrada.config Configuración ya normalizada (`normalizarConfig`).
  * @param {Record<string, {number:number,title:string,state:string,url:string}|null>} [entrada.externos]
  *   Issues fuera del tablero por clave `dueño/repo#N`; null si no existen.
- * @param {Record<string, string[]>} [entrada.blockedBy] Dependencias nativas «blocked by» por clave.
+ * @param {Record<string, string[]>} [entrada.blockedBy] Dependencias que no salen del cuerpo del
+ *   issue (relación nativa «blocked by» y tablas Markdown), por clave.
  * @param {string} entrada.hoy Fecha `AAAA-MM-DD` para marcar la columna actual.
  * @param {string} entrada.generado Fecha ISO de generación.
  * @param {boolean} [entrada.estricto] Modo estricto del lector de dependencias.
@@ -387,6 +400,9 @@ export function construirModelo(entrada) {
   });
 
   const meta = proyectoGraphql?.data?.repositoryOwner?.projectV2 || {};
+  const camposExtra = Object.entries(campoTablero)
+    .filter(([enModelo]) => !CAMPOS_CONOCIDOS.includes(enModelo))
+    .map(([clave, nombre]) => ({ clave, nombre }));
   return {
     esquema: ESQUEMA,
     generado,
@@ -396,6 +412,8 @@ export function construirModelo(entrada) {
       titulo: meta.title ?? null,
       url: meta.url ?? null,
       zonaHoraria: config.zonaHoraria,
+      ...(config.unidadEstimacion === 'horas' ? { unidadEstimacion: 'horas' } : {}),
+      ...(camposExtra.length ? { camposExtra } : {}),
     },
     columnas,
     estados,
@@ -413,6 +431,11 @@ const SEPARADORES = new RegExp(`[${LS}${String.fromCharCode(0x2029)}]`, "g");
 export function serializarDataJs(modelo) {
   const json = JSON.stringify(modelo, null, 2).replace(SEPARADORES, (c) => '\\u' + c.charCodeAt(0).toString(16));
   return `// Generado por scripts/actualizar.mjs. No se edita a mano.\nwindow.HEIMDALLR_DATA = ${json};\n`;
+}
+
+/** Serializa la lista de tableros disponibles para el selector de la página. */
+export function serializarTableros(tableros) {
+  return `// Generado por scripts/actualizar.mjs. No se edita a mano.\nwindow.HEIMDALLR_TABLEROS = ${JSON.stringify(tableros, null, 2).replace(SEPARADORES, (c) => '\\u' + c.charCodeAt(0).toString(16))};\n`;
 }
 
 /** Serializa el modelo como `data.json`. */

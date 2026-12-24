@@ -54,10 +54,12 @@
 
   const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
-  const formatoDias = (n) => {
-    const r = Math.round(n * 10) / 10;
-    return `${String(r).replace('.', ',')} ${r === 1 ? 'día' : 'días'}`;
-  };
+  // La estimación se guarda en `estimacionDias`; algunos tableros la llevan en horas.
+  const UNIDAD = window.HEIMDALLR_DATA?.fuente?.unidadEstimacion === 'horas'
+    ? { uno: 'hora', varios: 'horas', corta: 'h', etiqueta: 'Horas terminadas', fila: 'Horas estimadas' }
+    : { uno: 'día', varios: 'días', corta: 'd', etiqueta: 'Días terminados', fila: 'Estimación' };
+  const formatoNumero = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
+  const formatoDias = (n) => `${formatoNumero(n)} ${Math.round(n * 10) / 10 === 1 ? UNIDAD.uno : UNIDAD.varios}`;
 
   const porcentaje = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
 
@@ -128,6 +130,9 @@
   const categorias = DATOS.categorias && typeof DATOS.categorias === 'object' ? DATOS.categorias : {};
   const avisosDatos = Array.isArray(DATOS.avisos) ? DATOS.avisos.map(texto).filter(Boolean) : [];
   const avisosCalculados = [];
+  /** Campos propios del tablero que se muestran en el detalle (p. ej. «Hito»). */
+  const camposExtra = (Array.isArray(fuente.camposExtra) ? fuente.camposExtra : [])
+    .filter((c) => c && typeof c.clave === 'string' && texto(c.nombre));
 
   if (DATOS.esquema !== 1) {
     avisosCalculados.push(`El archivo de datos usa el esquema ${texto(String(DATOS.esquema)) || 'desconocido'}; esta página espera el esquema 1. Algunos datos podrían no mostrarse.`);
@@ -141,6 +146,7 @@
   const ESTADOS = {
     'Todo': { texto: 'Por hacer', clase: 'todo' },
     'In Progress': { texto: 'En curso', clase: 'curso' },
+    'Under Review': { texto: 'En revisión', clase: 'curso' },
     'Done': { texto: 'Terminada', clase: 'hecha' }
   };
 
@@ -228,6 +234,7 @@
         ? [...new Set(bruta.dependeDe.map(Number).filter(Number.isFinite))]
         : [],
       fuera,
+      extra: camposExtra.map((c) => [c.nombre, texto(bruta[c.clave])]),
       esPr: fuera && bruta.esPr === true,
       // Calculados más abajo:
       columna: null,
@@ -507,9 +514,11 @@
       legible = fecha.toISOString();
     }
     fd.textContent = `Datos generados: ${legible} (${hace})`;
-    if (horas > 24) {
+    // El sitio publicado se actualiza solo una vez al día; en local depende de quien lo usa.
+    const publicado = location.protocol === 'https:';
+    if (horas > (publicado ? 48 : 24)) {
       fd.classList.add('desactualizada');
-      fd.textContent += ' · tienen más de 24 h: ejecuta node scripts/actualizar.mjs';
+      fd.textContent += publicado ? ' · pueden estar desactualizados' : ' · tienen más de 24 h: ejecuta node scripts/actualizar.mjs';
     }
   }
 
@@ -529,6 +538,7 @@
     $('avanceIssues').setAttribute('aria-valuenow', String(pIssues));
     $('avanceIssuesTexto').textContent = `${hechas.length} / ${delTablero.length} (${pIssues} %)`;
 
+    $('etqAvanceDias').textContent = UNIDAD.etiqueta;
     const conEstimacion = delTablero.filter((t) => t.estimacionDias !== null);
     const diasTotal = conEstimacion.reduce((s, t) => s + t.estimacionDias, 0);
     const diasHechos = conEstimacion.filter((t) => t.estado === 'Done').reduce((s, t) => s + t.estimacionDias, 0);
@@ -536,7 +546,7 @@
     $('avanceDiasRelleno').style.width = pDias + '%';
     $('avanceDias').setAttribute('aria-valuenow', String(pDias));
     $('avanceDiasTexto').textContent = conEstimacion.length
-      ? `${formatoDias(diasHechos).replace(/ días?$/, '')} / ${formatoDias(diasTotal)} (${pDias} %)` +
+      ? `${formatoNumero(diasHechos)} / ${formatoDias(diasTotal)} (${pDias} %)` +
         (conEstimacion.length < delTablero.length ? ` · ${delTablero.length - conEstimacion.length} sin estimación` : '')
       : 'sin estimaciones';
   }
@@ -564,6 +574,8 @@
     const listaRoles = roles.map((r) => [r, r]);
     if (tab.some((t) => !t.rol)) listaRoles.push([NADIE, 'Sin rol']);
     opciones(selRol, 'Todos los roles', listaRoles);
+    selRol.hidden = roles.length === 0; // el tablero no usa roles
+    chkAntiguos.closest('label').hidden = !columnas.some((c) => c.antiguo);
 
     const personas = [...new Set(tab.flatMap((t) => t.asignados))].sort(compararTexto);
     const listaPersonas = personas.map((p) => [p, p]);
@@ -571,6 +583,7 @@
     opciones(selAsignado, 'Todas las personas', listaPersonas);
 
     const listaEstados = [['Todo', 'Por hacer'], ['In Progress', 'En curso'], ['Done', 'Terminada']];
+    if (tab.some((t) => t.estado === 'Under Review')) listaEstados.splice(2, 0, ['Under Review', 'En revisión']);
     const otros = [...new Set(tab.map((t) => t.estado).filter((e) => !ESTADOS[e]))];
     if (otros.length) listaEstados.push([OTROS, `Otros (${otros.map((e) => e || 'sin estado').join(', ')})`]);
     if (hayFuera) listaEstados.push([ID_FUERA, 'Fuera del tablero']);
@@ -644,7 +657,7 @@
       el('span', { class: 'tarjeta-numero', text: numeroDe(t), title: t.repo || null }),
       t.categoria ? el('span', { class: 'tarjeta-codigo-categoria', text: t.categoria, title: nombreCategoria(t.categoria) }) : null,
       t.estimacionDias !== null
-        ? el('span', { class: 'tarjeta-estimacion', text: `${String(t.estimacionDias).replace('.', ',')} d`, title: `Estimación: ${formatoDias(t.estimacionDias)}` })
+        ? el('span', { class: 'tarjeta-estimacion', text: `${String(t.estimacionDias).replace('.', ',')} ${UNIDAD.corta}`, title: `Estimación: ${formatoDias(t.estimacionDias)}` })
         : null
     ]));
 
@@ -1575,10 +1588,12 @@
     }
     filaDato(dl, 'Asignados', t.asignados);
     filaDato(dl, 'Etiquetas', t.etiquetas);
-    filaDato(dl, 'Rol', t.rol);
-    filaDato(dl, 'Tipo', t.tipo);
-    filaDato(dl, 'Prioridad', t.prioridad);
-    filaDato(dl, 'Estimación', t.estimacionDias !== null ? formatoDias(t.estimacionDias) : '');
+    // Un campo que ninguna tarjeta tiene es que el tablero no lo usa: no se muestra vacío.
+    for (const [nombre, campo] of [['Rol', 'rol'], ['Tipo', 'tipo'], ['Prioridad', 'prioridad']]) {
+      if (tarjetas.some((x) => x[campo])) filaDato(dl, nombre, t[campo]);
+    }
+    for (const [nombre, valor] of t.extra) filaDato(dl, nombre, valor);
+    filaDato(dl, UNIDAD.fila, t.estimacionDias !== null ? formatoDias(t.estimacionDias) : '');
     const prs = t.prs.map((p) => {
       const etq = Number.isFinite(p.numero) ? `#${p.numero}` : 'PR';
       return p.url

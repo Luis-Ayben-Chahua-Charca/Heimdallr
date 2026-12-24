@@ -1,26 +1,30 @@
 #!/usr/bin/env node
-// Heimdallr — extracción del tablero (fase 1).
+// Heimdallr — extracción de tableros.
 //
-// Uso: node scripts/actualizar.mjs [--owner X] [--project N] [--config ruta] [--estricto]
+// Uso: node scripts/actualizar.mjs [opciones] (ver --ayuda)
 //
 // Lee un tablero de GitHub Projects con la sesión de `gh` ya iniciada y escribe
-// web/data.js (window.HEIMDALLR_DATA = {…};) y web/data.json.
+// web/data.js (window.HEIMDALLR_DATA = {…};) y web/data.json. Un tablero con «id» en su
+// configuración se escribe en web/tableros/<id>.js, y web/tableros.js los lista todos.
 //
 // SOLO LECTURA: este script únicamente ejecuta consultas de gh (project item-list,
-// project field-list, issue view y api graphql con consultas `query`). Nunca escribe
+// project field-list, issue view, repo view y api graphql con consultas `query`). Nunca escribe
 // en GitHub, no imprime ni guarda credenciales y no consulta el token de gh.
 
 import { execFile } from 'node:child_process';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { normalizarConfig, validarConfig, construirModelo, dependenciasFueraDelTablero, serializarDataJs, serializarDataJson } from './lib/modelo.mjs';
+import { normalizarConfig, validarConfig, construirModelo, dependenciasFueraDelTablero, serializarDataJs, serializarDataJson, serializarTableros } from './lib/modelo.mjs';
+import { leerTablasDependencias } from './lib/tablas.mjs';
 import { fechaEnZona } from './lib/columnas.mjs';
 import { comprobarSoloLectura } from './lib/solo-lectura.mjs';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG_POR_DEFECTO = path.join(RAIZ, 'heimdallr.config.json');
+// Configuraciones de los demás tableros (carpeta ignorada por git: pueden ser privados).
+const CARPETA_TABLEROS = path.join(RAIZ, 'tableros');
 
 class ErrorHeimdallr extends Error {
   constructor(mensaje, codigo = 1) {
@@ -45,9 +49,13 @@ function leerArgumentos(argv) {
     else if (a === '--project') args.project = valor();
     else if (a === '--config') args.config = valor();
     else if (a === '--estricto') args.estricto = true;
+    else if (a === '--todos') args.todos = true;
+    else if (a === '--publico') args.publico = true;
     else if (a === '--ayuda' || a === '--help' || a === '-h') args.ayuda = true;
     else throw new ErrorHeimdallr(`Argumento desconocido: ${a}. Usa --ayuda para ver las opciones.`);
   }
+  if (args.todos && (args.config || args.owner || args.project)) throw new ErrorHeimdallr('--todos no se combina con --config, --owner ni --project.');
+  if (args.todos && args.publico) throw new ErrorHeimdallr('--publico solo admite un tablero: no se combina con --todos.');
   return args;
 }
 
@@ -56,6 +64,9 @@ const AYUDA = `Uso: node scripts/actualizar.mjs [opciones]
   --owner X      Dueño del tablero (usuario u organización). Por defecto, el del config.
   --project N    Número del tablero. Por defecto, el del config.
   --config ruta  Archivo de configuración (por defecto heimdallr.config.json).
+  --todos        Actualiza el tablero por defecto y todos los de la carpeta tableros/.
+  --publico      Se niega a continuar si el tablero o alguno de sus repositorios es privado.
+                 Lo usa el workflow que publica el sitio.
   --estricto     Avisa de toda línea con otro formato en «Depende de».
   --ayuda        Muestra esta ayuda.`;
 
@@ -121,6 +132,7 @@ const CONSULTA_PROYECTO = `query($login: String!, $numero: Int!) {
       projectV2(number: $numero) {
         title
         url
+        public
         fields(first: 100) {
           nodes {
             ... on ProjectV2IterationField {
@@ -179,6 +191,76 @@ async function leerBlockedBy(dueno, numero) {
 }
 
 // ---------------------------------------------------------------------------
+// Comprobaciones y fuentes adicionales
+
+/** Lanza un error si publicar el tablero expondría datos privados. */
+async function exigirPublico(proyectoGraphql, itemList, etiqueta) {
+  if (proyectoGraphql?.data?.repositoryOwner?.projectV2?.public !== true) {
+    throw new ErrorHeimdallr(`El tablero ${etiqueta} es privado (o no se pudo comprobar): no se publica.`);
+  }
+  const repos = new Set((itemList.items || []).map((i) => i.content?.repository).filter(Boolean));
+  for (const repo of repos) {
+    const { isPrivate } = await ghJson(['repo', 'view', repo, '--json', 'isPrivate'], `repo view ${repo}`);
+    if (isPrivate !== false) throw new ErrorHeimdallr(`El tablero ${etiqueta} tiene issues de un repositorio privado (${repo}): no se publica.`);
+  }
+}
+
+/** Archivos de una ruta que puede llevar «*» en el nombre (no en las carpetas). */
+async function expandirRuta(ruta) {
+  const nombre = path.basename(ruta);
+  if (!nombre.includes('*')) return [ruta];
+  const patron = new RegExp(`^${nombre.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+  const dir = path.dirname(ruta);
+  return (await readdir(dir)).filter((f) => patron.test(f)).sort().map((f) => path.join(dir, f));
+}
+
+/** Dependencias de las tablas Markdown configuradas, por clave `dueño/repo#N`. */
+async function leerTablas(config, rutaConfig, itemList, avisos) {
+  const resultado = {};
+  if (config.tablasDependencias.length === 0) return resultado;
+  const repos = [...new Set((itemList.items || []).map((i) => i.content?.repository).filter(Boolean))];
+  if (repos.length !== 1) {
+    avisos.push(`No se leen las tablas de dependencias: el tablero tiene issues de ${repos.length} repositorios y las tablas no dicen de cuál es cada número.`);
+    return resultado;
+  }
+  for (const entrada of config.tablasDependencias) {
+    const ruta = path.resolve(path.dirname(rutaConfig), entrada);
+    let archivos;
+    try {
+      archivos = await expandirRuta(ruta);
+      if (archivos.length === 0) avisos.push(`Ningún archivo coincide con «${entrada}» (tablasDependencias).`);
+      for (const archivo of archivos) {
+        const { dependencias, noReconocidas } = leerTablasDependencias(await readFile(archivo, 'utf8'));
+        for (const [n, deps] of dependencias) {
+          const clave = `${repos[0]}#${n}`;
+          resultado[clave] = [...new Set([...(resultado[clave] || []), ...deps.map((d) => `${repos[0]}#${d}`)])];
+        }
+        for (const t of noReconocidas) avisos.push(`Dependencia no reconocida en la tabla de ${path.basename(archivo)}: «${t}»`);
+      }
+    } catch (e) {
+      avisos.push(`No se pudieron leer las tablas de dependencias de «${entrada}»: ${e.message}`);
+    }
+  }
+  return resultado;
+}
+
+/** Reescribe web/tableros.js con los tableros que hay generados en la carpeta de salida. */
+async function escribirListaTableros(dirSalida) {
+  const tableros = [];
+  const agregar = async (id, ruta) => {
+    try {
+      tableros.push({ id, titulo: JSON.parse(await readFile(ruta, 'utf8')).fuente?.titulo || id || 'Tablero' });
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+  };
+  await agregar('', path.join(dirSalida, 'data.json'));
+  const nombres = await readdir(path.join(dirSalida, 'tableros')).catch(() => []);
+  for (const f of nombres.filter((n) => n.endsWith('.json')).sort()) await agregar(f.slice(0, -5), path.join(dirSalida, 'tableros', f));
+  await writeFile(path.join(dirSalida, 'tableros.js'), serializarTableros(tableros), 'utf8');
+}
+
+// ---------------------------------------------------------------------------
 // Programa principal
 
 async function principal() {
@@ -187,8 +269,15 @@ async function principal() {
     console.log(AYUDA);
     return;
   }
+  const configs = [args.config ? path.resolve(process.cwd(), args.config) : CONFIG_POR_DEFECTO];
+  if (args.todos) {
+    const nombres = await readdir(CARPETA_TABLEROS).catch(() => []);
+    configs.push(...nombres.filter((n) => n.endsWith('.json')).sort().map((n) => path.join(CARPETA_TABLEROS, n)));
+  }
+  for (const ruta of configs) await actualizarTablero(ruta, args);
+}
 
-  const rutaConfig = args.config ? path.resolve(process.cwd(), args.config) : CONFIG_POR_DEFECTO;
+async function actualizarTablero(rutaConfig, args) {
   let cruda;
   try {
     cruda = JSON.parse(await readFile(rutaConfig, 'utf8'));
@@ -224,8 +313,13 @@ async function principal() {
     throw new ErrorHeimdallr(`No se encontró el proyecto #${proyecto} de ${dueno}, o la sesión de gh no puede leerlo. Si es privado, ejecuta: gh auth refresh -s project`, 2);
   }
 
-  // (3) «Blocked by» nativo (opcional, desactivado por defecto).
-  const blockedBy = config.usarBlockedByNativo ? await leerBlockedBy(dueno, proyecto) : {};
+  if (args.publico) await exigirPublico(proyectoGraphql, itemList, `#${proyecto} de ${dueno}`);
+
+  // (3) Dependencias de fuera del cuerpo del issue: tablas Markdown y «blocked by» nativo (opcionales).
+  const blockedBy = await leerTablas(config, rutaConfig, itemList, avisosPrevios);
+  if (config.usarBlockedByNativo) {
+    for (const [clave, deps] of Object.entries(await leerBlockedBy(dueno, proyecto))) blockedBy[clave] = [...new Set([...(blockedBy[clave] || []), ...deps])];
+  }
 
   // (4) Dependencias fuera del tablero, con caché en memoria.
   const cache = new Map();
@@ -267,21 +361,20 @@ async function principal() {
 
   // (6) Escritura.
   const dirSalida = path.resolve(RAIZ, config.salida);
-  const archivos = [
-    ['data.js', serializarDataJs(modelo)],
-    ['data.json', serializarDataJson(modelo)],
-  ];
+  const base = config.id ? path.join(dirSalida, 'tableros', config.id) : path.join(dirSalida, 'data');
   try {
-    await mkdir(dirSalida, { recursive: true });
-    for (const [nombre, contenido] of archivos) await writeFile(path.join(dirSalida, nombre), contenido, 'utf8');
+    await mkdir(path.dirname(base), { recursive: true });
+    await writeFile(`${base}.js`, serializarDataJs(modelo), 'utf8');
+    await writeFile(`${base}.json`, serializarDataJson(modelo), 'utf8');
+    await escribirListaTableros(dirSalida);
   } catch (e) {
     throw new ErrorHeimdallr(`No se pudo escribir la salida en ${dirSalida}: ${e.message}`);
   }
 
-  imprimirResumen(modelo, dirSalida);
+  imprimirResumen(modelo, base);
 }
 
-function imprimirResumen(modelo, dirSalida) {
+function imprimirResumen(modelo, base) {
   const enTablero = modelo.tarjetas.filter((t) => !t.fueraDelTablero);
   const contar = (lista, f) => lista.reduce((m, t) => ((m[f(t)] = (m[f(t)] || 0) + 1), m), {});
   const porEstado = contar(enTablero, (t) => t.estado ?? '(sin estado)');
@@ -294,7 +387,7 @@ function imprimirResumen(modelo, dirSalida) {
     console.log(`\nAvisos (${modelo.avisos.length}):`);
     for (const a of modelo.avisos) console.log(`  - ${a}`);
   } else console.log('\nSin avisos.');
-  console.log(`\nEscrito: ${path.join(dirSalida, 'data.js')} y data.json`);
+  console.log(`\nEscrito: ${base}.js y ${path.basename(base)}.json\n`);
 }
 
 principal().catch((e) => {
