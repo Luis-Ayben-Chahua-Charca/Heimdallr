@@ -10,17 +10,71 @@ La especificación completa está en [PROPUESTA.md](PROPUESTA.md) y las decision
 | 2 | Sitio público en GitHub Pages con el tablero de Farmasil | Pendiente |
 | 3 | Inicio de sesión con GitHub, varios repositorios, cada persona ve solo lo suyo | Pendiente |
 
-## Uso (fase 1)
+## Cómo correrlo (fase 1)
 
-Requisitos: Node 24 y `gh` con sesión iniciada y el permiso `project` (`gh auth refresh -s project` si falta). No hay paquetes de npm.
+### 1. Requisitos
+
+| Herramienta | Versión | Comprobar |
+| --- | --- | --- |
+| Node.js | 24 o superior | `node --version` |
+| GitHub CLI (`gh`) | 2.x | `gh --version` |
+
+No hay paquetes de npm: no hace falta `npm install`.
+
+### 2. Obtener el código
+
+```bash
+git clone https://github.com/Luis-Ayben-Chahua-Charca/Heimdallr.git
+```
+
+```bash
+cd Heimdallr
+```
+
+### 3. Iniciar sesión en `gh` con permiso para leer proyectos
+
+Solo la primera vez. El script usa la sesión de `gh` ya iniciada; nunca pide ni guarda un token.
+
+```bash
+gh auth login
+```
+
+```bash
+gh auth refresh -s project
+```
+
+Para comprobarlo, `gh auth status` debe mostrar la cuenta y, entre los permisos, `project`. Para leer un tablero hay que tener acceso a él en GitHub (los tableros privados exigen invitación al proyecto, no solo al repositorio).
+
+### 4. Generar los datos
 
 ```bash
 node scripts/actualizar.mjs
 ```
 
-Lee el tablero configurado en `heimdallr.config.json` y escribe `web/data.js` y `web/data.json` (ambos ignorados por git). Después se abre `web/index.html` con doble clic.
+Lee el tablero configurado en `heimdallr.config.json` (hoy el proyecto #3 de `Luis-Ayben-Chahua-Charca`) y escribe `web/data.js` y `web/data.json`. Tarda unos segundos y al final muestra los conteos y los avisos. Esos dos archivos no se suben a git: se regeneran cada vez que se quiera ver el tablero actualizado.
 
-Opciones:
+Para otro tablero, sin tocar el config:
+
+```bash
+node scripts/actualizar.mjs --owner Luis-Ayben-Chahua-Charca --project 3
+```
+
+### 5. Abrir la página
+
+Abrir `web/index.html` con doble clic. No hace falta servidor: los datos llegan por `data.js`. La cabecera muestra cuándo se generaron los datos y avisa si tienen más de 24 horas; para refrescarlos se repite el paso 4 y se recarga la página.
+
+### Si algo falla
+
+| Mensaje | Qué hacer |
+| --- | --- |
+| «No se encontró el programa gh» | Instalar GitHub CLI desde https://cli.github.com/ y repetir el paso 3 |
+| «gh no tiene una sesión válida» | `gh auth login` y después `gh auth refresh -s project` |
+| «A la sesión de gh le falta el permiso «project»» | `gh auth refresh -s project` |
+| «No se encontró el proyecto…» | Revisar `--owner` y `--project`; si el tablero es privado, pedir acceso a él |
+| La página dice que no hay datos | Falta el paso 4, o se abrió una copia de `index.html` sin `data.js` al lado |
+| Los datos no cambian | Volver a ejecutar el paso 4 y recargar la página |
+
+### Opciones del script
 
 | Opción | Uso |
 | --- | --- |
@@ -48,7 +102,17 @@ El botón «Desplegar» de la cabecera de cada sprint abre ese sprint a lo ancho
 
 ## Dependencias
 
-Se leen de la sección `## Depende de` del cuerpo de cada issue, una por línea con el formato `- #N`. La sección termina en el siguiente `---` o `## `. Las líneas de texto libre se ignoran (con `--estricto`, se avisan). El cuerpo del issue no se guarda en los datos generados.
+Se leen de la sección `## Depende de` del cuerpo de cada issue, en líneas con el formato `- #N`. La sección termina en el siguiente encabezado (`#`, `##`, `###`…) o separador (`---`, `***`, `___`). Las líneas de texto libre se ignoran (con `--estricto`, se avisan). Las que parecen una dependencia mal escrita (`- # 53`, una URL al issue, un `#N` en medio de una frase) no se cuentan y siempre generan un aviso. El cuerpo del issue no se guarda en los datos generados.
+
+También se aceptan estas formas:
+
+| Línea | Se lee |
+| --- | --- |
+| `- #117, #118 y #119, porque prueba esos módulos` | 117, 118 y 119 |
+| `- #262: el job de CI.` / `- #124 (instalador).` | Solo el número inicial; el comentario no cuenta |
+| `- #216 (PR #235): …` / `- PR #235 (#216) fusionado` | El issue, 216 |
+| `- Los issues de pruebas: #262, #263 y #264` | 262, 263 y 264 |
+| `- Ninguna.` / `- Ningún issue.` | Sin dependencias |
 
 ## Estructura
 
