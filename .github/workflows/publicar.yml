@@ -1,0 +1,67 @@
+# Publica el tablero configurado en heimdallr.config.json en GitHub Pages (fase 2).
+# Solo lee GitHub y no hace commits. Si algo falla, queda en línea el último sitio publicado.
+name: Publicar tablero
+
+on:
+  schedule:
+    - cron: '0 11 * * *' # cada día a las 06:00 de Lima (UTC-5)
+  workflow_dispatch: # botón «Run workflow»
+  push:
+    branches: [main]
+    paths:
+      - 'web/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'heimdallr.config.json'
+      - '.github/workflows/publicar.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  generar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Pruebas
+        run: node --test tests/
+      - name: Generar los datos
+        env:
+          # El GITHUB_TOKEN del workflow no puede leer proyectos: hace falta un token clásico
+          # con el único permiso read:project (ver README).
+          GH_TOKEN: ${{ secrets.HEIMDALLR_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Falta el secreto HEIMDALLR_TOKEN (token clásico con el permiso read:project). Ver README, «Sitio público»."
+            exit 1
+          fi
+          node scripts/actualizar.mjs --publico
+      - name: Comprobar que los datos no contienen tokens
+        run: node --test tests/seguridad.test.mjs
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+
+  publicar:
+    needs: generar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.despliegue.outputs.page_url }}
+    steps:
+      - id: despliegue
+        uses: actions/deploy-pages@v5
